@@ -3,15 +3,31 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { getPlayerProfile, PlayerProfile } from './engine/storage';
 import { sound } from './engine/sound';
 import { Lobby } from './components/Lobby';
-import { SoloGameController } from './components/SoloGameController';
-import { MultiplayerGameController } from './components/MultiplayerGameController';
 import { RulesModal } from './components/RulesModal';
 import { StatsModal } from './components/StatsModal';
 import { SettingsModal } from './components/SettingsModal';
+import { WelcomeNameModal } from './components/WelcomeNameModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+
+const SoloGameController = lazy(() =>
+  import('./components/SoloGameController').then((m) => ({ default: m.SoloGameController }))
+);
+const MultiplayerGameController = lazy(() =>
+  import('./components/MultiplayerGameController').then((m) => ({
+    default: m.MultiplayerGameController,
+  }))
+);
+
+const TableLoader = () => (
+  <div className="w-full h-[100dvh] max-w-md mx-auto bg-slate-950 flex flex-col items-center justify-center gap-3 text-center">
+    <div className="w-9 h-9 border-3 border-amber-400 border-t-transparent rounded-full animate-spin" />
+    <span className="text-xs font-bold text-amber-300 tracking-wide">Loading AceClub...</span>
+  </div>
+);
 
 type AppMode = 'lobby' | 'solo' | 'multiplayer';
 
@@ -71,6 +87,8 @@ export default function App() {
 
   return (
     <main className="w-full min-h-screen bg-[#020d07] text-white flex flex-col items-center justify-center overflow-x-hidden font-sans">
+      <OfflineIndicator />
+
       {mode === 'lobby' && (
         <Lobby
           onStartSolo={handleStartSolo}
@@ -86,32 +104,44 @@ export default function App() {
       )}
 
       {mode === 'solo' && (
-        <SoloGameController
-          totalRounds={soloRounds}
-          aiDifficulty={soloDifficulty}
-          onExit={() => {
-            setProfile(getPlayerProfile());
-            setMode('lobby');
-          }}
-          soundEnabled={soundEnabled}
-          onToggleSound={handleToggleSound}
-          fastAnimations={fastAnimations}
-          onToggleFastAnimations={handleToggleFastAnimations}
-        />
+        <Suspense fallback={<TableLoader />}>
+          <SoloGameController
+            totalRounds={soloRounds}
+            aiDifficulty={soloDifficulty}
+            onExit={() => {
+              setProfile(getPlayerProfile());
+              setMode('lobby');
+            }}
+            soundEnabled={soundEnabled}
+            onToggleSound={handleToggleSound}
+            fastAnimations={fastAnimations}
+            onToggleFastAnimations={handleToggleFastAnimations}
+          />
+        </Suspense>
       )}
 
       {mode === 'multiplayer' && (
-        <MultiplayerGameController
-          roomCode={multiplayerRoomCode}
-          isHost={isMultiplayerHost}
-          roundsCount={multiplayerRounds}
-          onExit={() => {
-            setProfile(getPlayerProfile());
-            setMode('lobby');
-          }}
-          soundEnabled={soundEnabled}
-          onToggleSound={handleToggleSound}
-          fastAnimations={fastAnimations}
+        <Suspense fallback={<TableLoader />}>
+          <MultiplayerGameController
+            roomCode={multiplayerRoomCode}
+            isHost={isMultiplayerHost}
+            roundsCount={multiplayerRounds}
+            onExit={() => {
+              setProfile(getPlayerProfile());
+              setMode('lobby');
+            }}
+            soundEnabled={soundEnabled}
+            onToggleSound={handleToggleSound}
+            fastAnimations={fastAnimations}
+          />
+        </Suspense>
+      )}
+
+      {/* First-time visitor Name prompt */}
+      {!profile.hasSetName && (
+        <WelcomeNameModal
+          profile={profile}
+          onComplete={(updated) => setProfile(updated)}
         />
       )}
 

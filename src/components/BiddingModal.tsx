@@ -4,6 +4,7 @@ import { Card, Player, PlayerPosition } from '../types/game';
 import { evaluateAiBid } from '../engine/ai';
 import { sound } from '../engine/sound';
 import { Sparkles } from 'lucide-react';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface BiddingModalProps {
   isOpen: boolean;
@@ -106,7 +107,9 @@ export const BiddingModal: React.FC<BiddingModalProps> = ({
                           : 'bg-black/30 border-white/5 text-slate-400'
                       }`}
                     >
-                      <span>{p.avatar}</span>
+                      <div className="w-4 h-4 rounded-full overflow-hidden bg-slate-800 flex items-center justify-center text-[10px] shrink-0">
+                        <PlayerAvatar avatar={p.avatar} name={p.name} />
+                      </div>
                       <span className="font-semibold">{p.name.split(' ')[0]}:</span>
                       <span className="font-bold font-mono">
                         {hasBid ? bids[p.id] : isTurn ? '...' : '-'}

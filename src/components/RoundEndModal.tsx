@@ -2,6 +2,7 @@ import React from 'react';
 import { Player, RoundScore } from '../types/game';
 import { formatScore } from '../engine/scoring';
 import { Award, ArrowRight } from 'lucide-react';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface RoundEndModalProps {
   isOpen: boolean;
@@ -55,7 +56,9 @@ export const RoundEndModal: React.FC<RoundEndModalProps> = ({
                 className="flex items-center justify-between p-2 rounded-xl bg-black/40 border border-white/10 text-xs"
               >
                 <div className="flex items-center gap-2">
-                  <span className="text-xl">{p.avatar}</span>
+                  <div className="w-8 h-8 rounded-full overflow-hidden bg-slate-800 border border-amber-400/30 flex items-center justify-center text-lg shrink-0">
+                    <PlayerAvatar avatar={p.avatar} name={p.name} />
+                  </div>
                   <div className="text-left">
                     <span className="font-bold text-slate-100 block">{p.name}</span>
                     <span className="text-[10px] text-slate-400">

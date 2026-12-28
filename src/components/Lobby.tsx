@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { getPlayerProfile, PlayerProfile } from '../engine/storage';
 import { sound } from '../engine/sound';
+import { PlayerAvatar } from './PlayerAvatar';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   Trophy,
   Users,
@@ -75,8 +77,8 @@ export const Lobby: React.FC<LobbyProps> = ({
           onClick={onOpenStats}
           className="flex items-center gap-2 p-1.5 pr-3 rounded-full bg-black/50 border border-amber-400/30 shadow backdrop-blur-xs cursor-pointer hover:bg-black/60 transition active:scale-95"
         >
-          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-lg shadow border border-amber-300">
-            {profile.avatar}
+          <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-lg shadow border border-amber-300 overflow-hidden shrink-0">
+            <PlayerAvatar avatar={profile.avatar} name={profile.name} />
           </div>
           <div className="flex flex-col text-left">
             <span className="text-xs font-bold text-slate-100 max-w-[80px] truncate leading-tight">
@@ -142,7 +144,7 @@ export const Lobby: React.FC<LobbyProps> = ({
 
         {/* Embossed Typography */}
         <h1 className="text-3xl sm:text-4xl font-black tracking-tight uppercase text-transparent bg-clip-text bg-gradient-to-b from-amber-200 via-amber-400 to-amber-600 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
-          Call Bridge
+          AceClub
         </h1>
         <p className="text-[11px] font-semibold text-emerald-300/90 tracking-widest uppercase mt-0.5">
           Royal Card Game
@@ -164,6 +166,11 @@ export const Lobby: React.FC<LobbyProps> = ({
             <span className="text-[10px] text-slate-400 block">Tricks</span>
             <span className="font-bold font-mono text-emerald-300">{profile.totalTricksWon}</span>
           </div>
+        </div>
+
+        {/* Install Web App Button (auto-hidden when already installed) */}
+        <div className="mt-3">
+          <PWAInstallButton variant="pill" />
         </div>
       </div>
 

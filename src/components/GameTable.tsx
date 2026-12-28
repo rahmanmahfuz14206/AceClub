@@ -20,6 +20,9 @@ import {
   Crown,
 } from 'lucide-react';
 import type { VoiceParticipant } from '../hooks/useVoiceChat';
+import { ReactionOverlay } from './ReactionOverlay';
+import { PlayerReactionPicker } from './PlayerReactionPicker';
+import { ActiveReactionEvent, ReactionId } from '../engine/reactions';
 
 export interface VoiceChatControls {
   isInVoice: boolean;
@@ -65,6 +68,10 @@ interface GameTableProps {
   fastAnimations?: boolean;
   roomCode?: string;
   voiceChat?: VoiceChatControls;
+  activeReactions?: ActiveReactionEvent[];
+  chatBubbles?: Record<string, string>;
+  impactEffects?: Record<string, ReactionId>;
+  onSendReaction?: (targetPlayer: Player, reactionId: ReactionId) => void;
 }
 
 // Compute entry origin for a played card so it visibly flies out from the player's seat
@@ -102,18 +109,40 @@ function getTrickRestForPosition(pos: PlayerPosition) {
 // Sweep exit vector flying all 4 trick cards straight into the winning player's avatar
 function getTrickSweepTarget(winnerPos: PlayerPosition) {
   switch (winnerPos) {
-    case 0: // South
-      return { x: 0, y: 190, rotate: 0, scale: 0.35, opacity: 0 };
-    case 1: // West
-      return { x: -175, y: 0, rotate: -18, scale: 0.35, opacity: 0 };
-    case 2: // North
-      return { x: 0, y: -195, rotate: 10, scale: 0.35, opacity: 0 };
-    case 3: // East
-      return { x: 175, y: 0, rotate: 18, scale: 0.35, opacity: 0 };
+    case 0: // South (bottom-right avatar above hand)
+      return { x: 82, y: 175, rotate: 8, scale: 0.3, opacity: 0 };
+    case 1: // West (left middle avatar)
+      return { x: -165, y: 0, rotate: -18, scale: 0.3, opacity: 0 };
+    case 2: // North (top center avatar)
+      return { x: 0, y: -190, rotate: 8, scale: 0.3, opacity: 0 };
+    case 3: // East (right middle avatar)
+      return { x: 165, y: 0, rotate: 18, scale: 0.3, opacity: 0 };
     default:
-      return { x: 0, y: -140, rotate: 0, scale: 0.35, opacity: 0 };
+      return { x: 0, y: -150, rotate: 0, scale: 0.3, opacity: 0 };
   }
 }
+
+interface TrickExitConfig {
+  x: number;
+  y: number;
+  rotate: number;
+  scale: number;
+  duration: number;
+}
+
+const trickExitVariants = {
+  exit: (cfg: TrickExitConfig) => ({
+    x: cfg.x,
+    y: cfg.y,
+    rotate: cfg.rotate,
+    scale: cfg.scale,
+    opacity: 0,
+    transition: {
+      duration: cfg.duration,
+      ease: [0.4, 0, 0.2, 1] as const,
+    },
+  }),
+};
 
 export const GameTable: React.FC<GameTableProps> = ({
   players,
@@ -139,30 +168,31 @@ export const GameTable: React.FC<GameTableProps> = ({
   fastAnimations = false,
   roomCode,
   voiceChat,
+  activeReactions = [],
+  chatBubbles = {},
+  impactEffects = {},
+  onSendReaction,
 }) => {
-  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [shakeCardId, setShakeCardId] = useState<string | null>(null);
   const [illegalWarning, setIllegalWarning] = useState<string | null>(null);
+  const [reactionTarget, setReactionTarget] = useState<Player | null>(null);
   const lastWinnerPosRef = useRef<PlayerPosition>(0);
+
+  // Sync winner position immediately during render so AnimatePresence exit always captures the true winner
+  if (currentTrick.winnerPlayer !== undefined) {
+    lastWinnerPosRef.current = currentTrick.winnerPlayer;
+  }
 
   // Track which round was just dealt so cards cascade smoothly when a fresh 13-card hand arrives
   const [dealingRound, setDealingRound] = useState<number>(currentRound);
   const [hasSettledDeal, setHasSettledDeal] = useState<boolean>(false);
 
   useEffect(() => {
-    setSelectedCardId(null);
     setDealingRound(currentRound);
     setHasSettledDeal(false);
     const t = setTimeout(() => setHasSettledDeal(true), fastAnimations ? 320 : 650);
     return () => clearTimeout(t);
   }, [currentRound, fastAnimations]);
-
-  // Remember latest trick winner so exiting cards sweep accurately toward their seat
-  useEffect(() => {
-    if (currentTrick.winnerPlayer !== undefined) {
-      lastWinnerPosRef.current = currentTrick.winnerPlayer;
-    }
-  }, [currentTrick.winnerPlayer]);
 
   const isUserTurn = currentTurn === userPosition && !isBiddingPhase;
   const ledSuit = currentTrick.cards.length > 0 ? currentTrick.cards[0].card.suit : null;
@@ -209,32 +239,13 @@ export const GameTable: React.FC<GameTableProps> = ({
 
     setIllegalWarning(null);
 
-    if (selectedCardId === card.id) {
-      if (card.suit === TRUMP_SUIT) {
-        sound.playTrumpPlay();
-      } else {
-        sound.playCardPlay();
-      }
-      onPlayCard(card);
-      setSelectedCardId(null);
-    } else {
-      sound.playCardDeal();
-      setSelectedCardId(card.id);
-    }
-  };
-
-  const handleConfirmPlay = () => {
-    if (!selectedCardId || !isUserTurn) return;
-    const card = userHand.find((c) => c.id === selectedCardId);
-    if (!card) return;
-
+    // Single-tap immediate card throw
     if (card.suit === TRUMP_SUIT) {
       sound.playTrumpPlay();
     } else {
       sound.playCardPlay();
     }
     onPlayCard(card);
-    setSelectedCardId(null);
   };
 
   // Suit distribution counts
@@ -254,6 +265,13 @@ export const GameTable: React.FC<GameTableProps> = ({
     : { type: 'spring' as const, stiffness: 360, damping: 28, mass: 0.75 };
 
   const sweepTarget = getTrickSweepTarget(lastWinnerPosRef.current);
+  const trickExitConfig: TrickExitConfig = {
+    x: sweepTarget.x,
+    y: sweepTarget.y,
+    rotate: sweepTarget.rotate,
+    scale: sweepTarget.scale,
+    duration: fastAnimations ? 0.28 : 0.48,
+  };
 
   const getTrickCardZIndex = (pos: PlayerPosition, idx: number, isWinner: boolean) => {
     if (isWinner) return 40;
@@ -447,13 +465,16 @@ export const GameTable: React.FC<GameTableProps> = ({
             }
             isDealer={dealerPosition === 2}
             isBiddingPhase={isBiddingPhase}
+            chatBubble={chatBubbles[northPlayer.id]}
+            impactEffect={impactEffects[northPlayer.id]}
+            onTapSeat={onSendReaction ? setReactionTarget : undefined}
             {...getVoiceProps(northPlayer)}
           />
         )}
       </div>
 
       {/* MIDDLE FELT AREA: WEST, CENTER TRICK PILE, EAST */}
-      <div className="relative z-20 flex-1 flex items-center justify-between px-3 sm:px-4">
+      <div className="relative z-30 flex-1 flex items-center justify-between px-3 sm:px-4">
         {/* WEST SEAT (Opponent 2 - Left) */}
         <div className="w-20 sm:w-24 shrink-0 flex justify-start">
           {westPlayer && (
@@ -470,6 +491,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               }
               isDealer={dealerPosition === 1}
               isBiddingPhase={isBiddingPhase}
+              chatBubble={chatBubbles[westPlayer.id]}
+              impactEffect={impactEffects[westPlayer.id]}
+              onTapSeat={onSendReaction ? setReactionTarget : undefined}
               {...getVoiceProps(westPlayer)}
             />
           )}
@@ -482,9 +506,9 @@ export const GameTable: React.FC<GameTableProps> = ({
             <span className="text-4xl text-amber-400/10 font-bold">♠</span>
           </div>
 
-          {/* Animated trick cards flying from seats and sweeping toward winner */}
-          <div className="relative w-32 h-36 flex items-center justify-center overflow-visible">
-            <AnimatePresence mode="popLayout">
+          {/* Animated trick cards flying from seats and sweeping toward the exact trick winner */}
+          <div className="relative w-32 h-36 flex items-center justify-center overflow-visible pointer-events-none">
+            <AnimatePresence mode="popLayout" custom={trickExitConfig}>
               {currentTrick.cards.map((play, idx) => {
                 const isWinner =
                   currentTrick.winnerPlayer !== undefined &&
@@ -495,6 +519,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 return (
                   <motion.div
                     key={play.card.id}
+                    variants={trickExitVariants}
                     initial={entry}
                     animate={{
                       x: rest.x,
@@ -503,14 +528,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                       scale: isWinner ? 1.09 : rest.scale,
                       opacity: currentTrick.winnerPlayer !== undefined && !isWinner ? 0.65 : 1,
                     }}
-                    exit={{
-                      ...sweepTarget,
-                      transition: {
-                        duration: fastAnimations ? 0.24 : 0.42,
-                        ease: [0.4, 0, 0.2, 1],
-                        delay: idx * 0.02,
-                      },
-                    }}
+                    exit="exit"
                     transition={trickSpring}
                     style={{
                       position: 'absolute',
@@ -560,7 +578,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               <span>{statusMessage}</span>
             ) : isUserTurn ? (
               <span className="text-amber-300 font-bold animate-pulse">
-                Your Turn! Select a card to play
+                Your Turn! Tap a card to play
               </span>
             ) : (
               <span className="text-slate-300">
@@ -586,6 +604,9 @@ export const GameTable: React.FC<GameTableProps> = ({
               }
               isDealer={dealerPosition === 3}
               isBiddingPhase={isBiddingPhase}
+              chatBubble={chatBubbles[eastPlayer.id]}
+              impactEffect={impactEffects[eastPlayer.id]}
+              onTapSeat={onSendReaction ? setReactionTarget : undefined}
               {...getVoiceProps(eastPlayer)}
             />
           )}
@@ -593,7 +614,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       </div>
 
       {/* BOTTOM SECTION: SOUTH SEAT (HUMAN) & CARDS HAND */}
-      <div className="relative z-30 pb-3 flex flex-col items-center">
+      <div className="relative z-20 pb-3 flex flex-col items-center">
         {/* South Player Header stats & Hand Inspector Toolbar */}
         <div className="w-full px-3 mb-1 flex items-center justify-between">
           {/* Suit count pills for quick hand evaluation */}
@@ -632,24 +653,11 @@ export const GameTable: React.FC<GameTableProps> = ({
                 cardCount={userHand.length}
                 isDealer={dealerPosition === 0}
                 isBiddingPhase={isBiddingPhase}
+                chatBubble={chatBubbles[southPlayer.id]}
+                impactEffect={impactEffects[southPlayer.id]}
+                onTapSeat={onSendReaction ? setReactionTarget : undefined}
                 {...getVoiceProps(southPlayer)}
               />
-
-              {/* Action Button when card selected during play */}
-              <AnimatePresence>
-                {selectedCardId && isUserTurn && (
-                  <motion.button
-                    initial={{ opacity: 0, scale: 0.75, x: -6 }}
-                    animate={{ opacity: 1, scale: 1, x: 0 }}
-                    exit={{ opacity: 0, scale: 0.75, x: -6 }}
-                    transition={{ type: 'spring', stiffness: 460, damping: 24 }}
-                    onClick={handleConfirmPlay}
-                    className="px-3 py-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 text-slate-950 font-black text-xs uppercase tracking-wider shadow-lg active:scale-95 ml-1"
-                  >
-                    Play ➔
-                  </motion.button>
-                )}
-              </AnimatePresence>
             </div>
           )}
         </div>
@@ -661,7 +669,6 @@ export const GameTable: React.FC<GameTableProps> = ({
               {userHand.map((card, index) => {
                 const totalCards = userHand.length;
                 const isPlayable = isUserTurn ? isMoveValid(card, userHand, ledSuit) : true;
-                const isSelected = selectedCardId === card.id;
                 const isShaking = shakeCardId === card.id;
 
                 // Subtle curved fan geometry while keeping all top-left indices cleanly readable
@@ -672,7 +679,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     ? `calc(${percent}% - ${(percent / 100) * 54}px)`
                     : 'calc(50% - 27px)';
                 const arcY = Math.abs(normalized) * Math.abs(normalized) * 14;
-                const fanRotate = isSelected ? 0 : normalized * (totalCards > 6 ? 7 : 4);
+                const fanRotate = normalized * (totalCards > 6 ? 7 : 4);
 
                 return (
                   <motion.div
@@ -685,14 +692,14 @@ export const GameTable: React.FC<GameTableProps> = ({
                     animate={{
                       opacity: 1,
                       left: leftExpr,
-                      y: isSelected ? -26 : arcY,
+                      y: arcY,
                       x: isShaking ? [0, -7, 7, -5, 5, 0] : 0,
                       rotate: fanRotate,
-                      scale: isSelected ? 1.08 : 1,
+                      scale: 1,
                     }}
                     exit={{
-                      y: -110,
-                      scale: 0.85,
+                      y: -115,
+                      scale: 0.88,
                       opacity: 0,
                       transition: { duration: fastAnimations ? 0.14 : 0.22, ease: 'easeOut' },
                     }}
@@ -706,11 +713,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                             delay: Math.min(index * (fastAnimations ? 0.015 : 0.032), 0.45),
                           }
                     }
-                    whileHover={isPlayable && !isSelected ? { y: arcY - 12 } : undefined}
+                    whileHover={isUserTurn && isPlayable ? { y: arcY - 14, scale: 1.04 } : undefined}
+                    whileTap={isUserTurn && isPlayable ? { scale: 0.95 } : undefined}
                     style={{
                       position: 'absolute',
                       bottom: 2,
-                      zIndex: isSelected ? 60 : index + 5,
+                      zIndex: index + 5,
                       transformOrigin: 'center bottom',
                       willChange: 'transform, left',
                     }}
@@ -719,7 +727,6 @@ export const GameTable: React.FC<GameTableProps> = ({
                       card={card}
                       size="md"
                       isPlayable={isUserTurn ? isPlayable : true}
-                      isSelected={isSelected}
                       managedTransform
                       onClick={() => handleCardClick(card)}
                     />
@@ -730,6 +737,18 @@ export const GameTable: React.FC<GameTableProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Animated Projectile Reactions Layer (Ludo World style) */}
+      <ReactionOverlay reactions={activeReactions} />
+
+      {/* Tap-to-Target Player Reaction Picker */}
+      <PlayerReactionPicker
+        targetPlayer={reactionTarget}
+        onClose={() => setReactionTarget(null)}
+        onSendReaction={(target, reactionId) => {
+          onSendReaction?.(target, reactionId);
+        }}
+      />
     </div>
   );
 };

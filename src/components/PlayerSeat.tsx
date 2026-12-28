@@ -2,6 +2,8 @@ import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Mic, MicOff } from 'lucide-react';
 import { Player, PlayerPosition } from '../types/game';
+import { PlayerAvatar } from './PlayerAvatar';
+import { ReactionId } from '../engine/reactions';
 
 interface PlayerSeatProps {
   player?: Player | null;
@@ -15,6 +17,9 @@ interface PlayerSeatProps {
   isBiddingPhase?: boolean;
   voiceStatus?: 'off' | 'active' | 'muted';
   isSpeaking?: boolean;
+  chatBubble?: string | null;
+  impactEffect?: ReactionId | null;
+  onTapSeat?: (player: Player) => void;
   className?: string;
 }
 
@@ -30,6 +35,9 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
   isBiddingPhase = false,
   voiceStatus = 'off',
   isSpeaking = false,
+  chatBubble = null,
+  impactEffect = null,
+  onTapSeat,
   className = '',
 }) => {
   if (!player) {
@@ -45,22 +53,78 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
 
   const isSouth = position === 0;
 
+  // Tailored avatar physics when receiving a targeted reaction
+  const isHarshHit =
+    impactEffect === 'bomb' ||
+    impactEffect === 'shoe' ||
+    impactEffect === 'hammer' ||
+    impactEffect === 'slap';
+  const isHappyHit =
+    impactEffect === 'medal' ||
+    impactEffect === 'congrats' ||
+    impactEffect === 'rose' ||
+    impactEffect === 'tea';
+
+  const bubblePlacement =
+    position === 1
+      ? 'left-full ml-1.5 top-0'
+      : position === 3
+      ? 'right-full mr-1.5 top-0'
+      : position === 0
+      ? 'bottom-full mb-1.5 right-0'
+      : 'top-full mt-1 left-1/2 -translate-x-1/2';
+
   return (
     <div className={`relative flex flex-col items-center select-none ${className}`}>
-      {/* Avatar + Turn Ring + Live Voice Speaking Ring */}
-      <div
-        className={`relative rounded-full p-0.5 transition-all duration-200 ${
+      {/* Ludo-style Floating Speech Bubble */}
+      <AnimatePresence>
+        {chatBubble && (
+          <motion.div
+            key={`bubble-${chatBubble}`}
+            initial={{ opacity: 0, scale: 0.65, y: 6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.7, y: -4 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+            className={`absolute z-40 px-2.5 py-1 rounded-2xl bg-white text-slate-950 font-bold text-[11px] leading-tight shadow-[0_6px_18px_rgba(0,0,0,0.45)] border-2 border-amber-400/80 whitespace-nowrap max-w-[140px] truncate pointer-events-none ${bubblePlacement}`}
+          >
+            {chatBubble}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Avatar Button (Tap to send targeted reaction!) */}
+      <motion.button
+        type="button"
+        onClick={() => onTapSeat?.(player)}
+        animate={
+          isHarshHit
+            ? {
+                x: [0, -8, 8, -6, 6, -3, 0],
+                y: impactEffect === 'hammer' ? [0, 7, 0] : [0, -3, 0],
+                scale: impactEffect === 'hammer' ? [1, 0.84, 1.05, 1] : [1, 1.08, 0.94, 1],
+                rotate: impactEffect === 'slap' ? [0, -14, 10, 0] : [0, -6, 6, 0],
+              }
+            : isHappyHit
+            ? { scale: [1, 1.15, 0.98, 1.05, 1], y: [0, -5, 0] }
+            : { x: 0, y: 0, scale: 1, rotate: 0 }
+        }
+        transition={{ duration: 0.55, ease: 'easeOut' }}
+        whileTap={{ scale: 0.92 }}
+        title={`Tap to send a reaction to ${player.name}`}
+        className={`relative rounded-full p-0.5 transition-shadow duration-200 focus:outline-none ${
+          onTapSeat ? 'cursor-pointer' : 'cursor-default'
+        } ${
           isSpeaking
             ? 'ring-4 ring-emerald-400 shadow-[0_0_22px_rgba(52,211,153,0.9)]'
             : isTurn
             ? 'ring-4 ring-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.7)]'
-            : 'ring-1 ring-white/10'
+            : 'ring-2 ring-amber-300/30 hover:ring-amber-400/80'
         }`}
       >
-        <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-tr from-slate-900 via-emerald-950 to-slate-800 flex items-center justify-center text-2xl sm:text-3xl shadow-inner border border-amber-400/30 overflow-hidden">
-          {player.avatar || '👤'}
+        <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-tr from-slate-900 via-emerald-950 to-slate-800 flex items-center justify-center text-2xl sm:text-3xl shadow-inner border border-amber-400/40 overflow-hidden">
+          <PlayerAvatar avatar={player.avatar} name={player.name} />
 
-          {/* Large Bid Number Overlay with smooth pop animation */}
+          {/* Compact Bid Badge (Corner pill so portrait face stays clearly visible!) */}
           <AnimatePresence>
             {typeof bid === 'number' && (
               <motion.div
@@ -69,9 +133,9 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.5 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-                className="absolute inset-0 bg-black/60 flex items-center justify-center"
+                className="absolute inset-0 bg-black/45 flex items-center justify-center"
               >
-                <span className="font-mono font-black text-xl sm:text-2xl text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                <span className="font-mono font-black text-xl sm:text-2xl text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
                   {bid}
                 </span>
               </motion.div>
@@ -158,7 +222,7 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
             Thinking...
           </motion.div>
         )}
-      </div>
+      </motion.button>
 
       {/* Name and Position */}
       <div className="mt-1 flex items-center gap-1">
@@ -215,3 +279,4 @@ export const PlayerSeat: React.FC<PlayerSeatProps> = ({
     </div>
   );
 };
+

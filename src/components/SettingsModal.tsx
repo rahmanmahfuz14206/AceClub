@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
-import { DEFAULT_AVATARS, getPlayerProfile, savePlayerProfile, PlayerProfile } from '../engine/storage';
+import React, { useEffect, useState } from 'react';
+import { getPlayerProfile, savePlayerProfile, PlayerProfile } from '../engine/storage';
+import { AVATAR_OPTIONS, pickRandomIdentity } from '../engine/avatars';
+import { PlayerAvatar } from './PlayerAvatar';
 import { sound } from '../engine/sound';
-import { Settings as SettingsIcon, Volume2, VolumeX, Zap, Bot, User, X, Check } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
+import { Settings as SettingsIcon, Volume2, VolumeX, Zap, Bot, User, X, Check, Dices } from 'lucide-react';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -30,13 +33,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [name, setName] = useState(profile.name);
   const [avatar, setAvatar] = useState(profile.avatar);
 
+  useEffect(() => {
+    if (isOpen) {
+      const latest = getPlayerProfile();
+      setProfile(latest);
+      setName(latest.name);
+      setAvatar(latest.avatar);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const handleRandomize = () => {
+    const next = pickRandomIdentity([avatar], [name]);
+    setName(next.name);
+    setAvatar(next.avatar);
+    sound.playCardDeal();
+  };
 
   const handleSaveProfile = () => {
     const updated = {
       ...profile,
-      name: name.trim() || 'Champion',
+      name: name.trim() || pickRandomIdentity().name,
       avatar,
+      hasSetName: true,
     };
     savePlayerProfile(updated);
     setProfile(updated);
@@ -64,36 +84,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="p-4 space-y-4 overflow-y-auto max-h-[75vh] text-xs">
           {/* Player Profile & Avatar */}
           <div className="p-3 rounded-xl bg-black/30 border border-white/5 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-amber-400 font-bold">
-              <User className="w-4 h-4" />
-              <span>Player Profile</span>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-amber-400 font-bold">
+                <User className="w-4 h-4" />
+                <span>Player Profile</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRandomize}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-amber-300 text-[10px] font-bold transition active:scale-95"
+              >
+                <Dices className="w-3.5 h-3.5" />
+                <span>Randomize</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-amber-400 bg-slate-800 shrink-0 flex items-center justify-center text-2xl shadow-md">
+                <PlayerAvatar avatar={avatar} name={name} />
+              </div>
+              <div className="flex-1">
+                <label className="text-[11px] text-slate-400 block mb-1">Your Name</label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={16}
+                  className="w-full px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 text-white font-medium focus:outline-none focus:ring-1 focus:ring-amber-400"
+                />
+              </div>
             </div>
 
             <div>
-              <label className="text-[11px] text-slate-400 block mb-1">Your Name</label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={16}
-                className="w-full px-3 py-1.5 rounded-lg bg-white/10 border border-white/15 text-white font-medium focus:outline-none focus:ring-1 focus:ring-amber-400"
-              />
-            </div>
-
-            <div>
-              <label className="text-[11px] text-slate-400 block mb-1">Select Avatar</label>
+              <label className="text-[11px] text-slate-400 block mb-1.5">Choose Character Portrait</label>
               <div className="grid grid-cols-4 gap-2">
-                {DEFAULT_AVATARS.map((av) => (
+                {AVATAR_OPTIONS.map((opt) => (
                   <button
-                    key={av}
-                    onClick={() => setAvatar(av)}
-                    className={`h-10 rounded-xl text-xl flex items-center justify-center transition ${
-                      avatar === av
-                        ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-300'
-                        : 'bg-white/5 hover:bg-white/10 border border-white/5'
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setAvatar(opt.id);
+                      sound.playCardDeal();
+                    }}
+                    className={`relative aspect-square rounded-xl overflow-hidden transition active:scale-95 ${
+                      avatar === opt.id
+                        ? 'ring-2 ring-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.6)] scale-105'
+                        : 'ring-1 ring-white/10 opacity-80 hover:opacity-100'
                     }`}
+                    title={opt.label}
                   >
-                    {av}
+                    <img
+                      src={opt.src}
+                      alt={opt.label}
+                      className="w-full h-full object-cover object-top"
+                    />
                   </button>
                 ))}
               </div>
@@ -170,6 +214,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Install Web App Button in Menu (hidden if already installed) */}
+          <PWAInstallButton variant="menu" />
         </div>
 
         {/* Footer */}

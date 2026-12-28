@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Card, PlayedCard, Player, PlayerPosition, RoundScore } from '../types/game';
+import { Card, ChatMessage, PlayedCard, Player, PlayerPosition, RoundScore } from '../types/game';
 import { dealHands } from '../engine/deck';
 import { evaluateTrickWinner, isMoveValid, getNextAntiClockwisePlayer } from '../engine/rules';
 import { calculateRoundScore } from '../engine/scoring';
 import { chooseAiCard, evaluateAiBid } from '../engine/ai';
+import { pickRandomOpponents } from '../engine/avatars';
+import { ActiveReactionEvent, ReactionId } from '../engine/reactions';
 import { sound } from '../engine/sound';
 import { getPlayerProfile } from '../engine/storage';
 import { GameTable } from './GameTable';
@@ -13,6 +15,7 @@ import { RoundEndModal } from './RoundEndModal';
 import { MatchEndModal } from './MatchEndModal';
 import { RulesModal } from './RulesModal';
 import { SettingsModal } from './SettingsModal';
+import { ChatDrawer } from './ChatDrawer';
 
 interface SoloGameControllerProps {
   totalRounds: number;
@@ -35,39 +38,42 @@ export const SoloGameController: React.FC<SoloGameControllerProps> = ({
 }) => {
   const userProfile = getPlayerProfile();
 
-  const [players, setPlayers] = useState<Player[]>([
-    {
-      id: userProfile.id,
-      name: userProfile.name,
-      avatar: userProfile.avatar,
-      isAi: false,
-      position: 0,
-    },
-    {
-      id: 'bot_west',
-      name: 'Rafiq',
-      avatar: '💎',
-      isAi: true,
-      aiDifficulty,
-      position: 1,
-    },
-    {
-      id: 'bot_north',
-      name: 'Shakib',
-      avatar: '👑',
-      isAi: true,
-      aiDifficulty,
-      position: 2,
-    },
-    {
-      id: 'bot_east',
-      name: 'Ayesha',
-      avatar: '🐯',
-      isAi: true,
-      aiDifficulty,
-      position: 3,
-    },
-  ]);
+  const [players, setPlayers] = useState<Player[]>(() => {
+    const opponents = pickRandomOpponents(3, userProfile.avatar, userProfile.name);
+    return [
+      {
+        id: userProfile.id,
+        name: userProfile.name,
+        avatar: userProfile.avatar,
+        isAi: false,
+        position: 0,
+      },
+      {
+        id: 'bot_west',
+        name: opponents[0].name,
+        avatar: opponents[0].avatar,
+        isAi: true,
+        aiDifficulty,
+        position: 1,
+      },
+      {
+        id: 'bot_north',
+        name: opponents[1].name,
+        avatar: opponents[1].avatar,
+        isAi: true,
+        aiDifficulty,
+        position: 2,
+      },
+      {
+        id: 'bot_east',
+        name: opponents[2].name,
+        avatar: opponents[2].avatar,
+        isAi: true,
+        aiDifficulty,
+        position: 3,
+      },
+    ];
+  });
 
   const [currentRound, setCurrentRound] = useState<number>(1);
   const [distributor, setDistributor] = useState<PlayerPosition>(0); // Distributor (Dealer)
@@ -104,9 +110,152 @@ export const SoloGameController: React.FC<SoloGameControllerProps> = ({
   const [showScoreModal, setShowScoreModal] = useState<boolean>(false);
   const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+  const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [activeReactions, setActiveReactions] = useState<ActiveReactionEvent[]>([]);
+  const [chatBubbles, setChatBubbles] = useState<Record<string, string>>({});
+  const [impactEffects, setImpactEffects] = useState<Record<string, ReactionId>>({});
   const [currentDifficulty, setCurrentDifficulty] = useState<'easy' | 'medium' | 'hard'>(aiDifficulty);
 
   const processingTurnRef = useRef(false);
+  const bubbleTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const impactTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const replyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      Object.values(bubbleTimersRef.current).forEach(clearTimeout);
+      Object.values(impactTimersRef.current).forEach(clearTimeout);
+      if (replyTimerRef.current) clearTimeout(replyTimerRef.current);
+    };
+  }, []);
+
+  const showChatBubble = (playerId: string, text: string) => {
+    setChatBubbles((prev) => ({ ...prev, [playerId]: text }));
+    if (bubbleTimersRef.current[playerId]) {
+      clearTimeout(bubbleTimersRef.current[playerId]);
+    }
+    bubbleTimersRef.current[playerId] = setTimeout(() => {
+      setChatBubbles((prev) => {
+        const next = { ...prev };
+        delete next[playerId];
+        return next;
+      });
+    }, 3500);
+  };
+
+  const triggerReaction = (sender: Player, target: Player, reactionId: ReactionId) => {
+    sound.playReactionSound(reactionId);
+    const id = `rx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const event: ActiveReactionEvent = {
+      id,
+      senderId: sender.id,
+      senderName: sender.name,
+      targetId: target.id,
+      fromPosition: sender.position,
+      toPosition: target.position,
+      reactionId,
+      timestamp: Date.now(),
+    };
+    setActiveReactions((prev) => [...prev.slice(-6), event]);
+    setTimeout(() => {
+      setActiveReactions((prev) => prev.filter((r) => r.id !== id));
+    }, 1900);
+
+    const impactDelay =
+      reactionId === 'slap'
+        ? 420
+        : reactionId === 'congrats'
+        ? 500
+        : reactionId === 'hammer'
+        ? 650
+        : 580;
+
+    setTimeout(() => {
+      setImpactEffects((prev) => ({ ...prev, [target.id]: reactionId }));
+      if (impactTimersRef.current[target.id]) {
+        clearTimeout(impactTimersRef.current[target.id]);
+      }
+      impactTimersRef.current[target.id] = setTimeout(() => {
+        setImpactEffects((prev) => {
+          const next = { ...prev };
+          delete next[target.id];
+          return next;
+        });
+      }, 650);
+    }, impactDelay);
+  };
+
+  const handleSendMessage = (text: string, isQuickMsg?: boolean) => {
+    const me = players[0];
+    const msg: ChatMessage = {
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      senderId: me.id,
+      senderName: me.name,
+      text: text.slice(0, 100),
+      timestamp: Date.now(),
+      isQuickMsg: !!isQuickMsg,
+    };
+    sound.playBidPing();
+    setChatMessages((prev) => [...prev.slice(-30), msg]);
+    showChatBubble(me.id, msg.text);
+
+    // Occasional friendly bot bubble reply in solo mode
+    if (Math.random() < 0.45) {
+      const bot = players[1 + Math.floor(Math.random() * 3)];
+      if (bot) {
+        const replies = ['Haha 😂', 'Good luck!', 'Nice move!', 'Watch this!', 'GG!', '🔥'];
+        const replyText = replies[Math.floor(Math.random() * replies.length)];
+        setTimeout(() => {
+          showChatBubble(bot.id, replyText);
+          setChatMessages((prev) => [
+            ...prev.slice(-30),
+            {
+              id: `msg_${Date.now()}_bot`,
+              senderId: bot.id,
+              senderName: bot.name,
+              text: replyText,
+              timestamp: Date.now(),
+              isQuickMsg: true,
+            },
+          ]);
+        }, 1200 + Math.floor(Math.random() * 900));
+      }
+    }
+  };
+
+  const handleSendReaction = (targetPlayer: Player, reactionId: ReactionId) => {
+    const me = players[0];
+    triggerReaction(me, targetPlayer, reactionId);
+
+    // Playful bot counter-response in solo mode
+    if (targetPlayer.isAi) {
+      const isPlayfulHit =
+        reactionId === 'bomb' ||
+        reactionId === 'shoe' ||
+        reactionId === 'hammer' ||
+        reactionId === 'slap';
+
+      if (replyTimerRef.current) clearTimeout(replyTimerRef.current);
+      replyTimerRef.current = setTimeout(() => {
+        if (isPlayfulHit) {
+          const quips = ['Ouch! 😂', 'Hey!!', 'Wait for my turn!', 'No way! 😱'];
+          showChatBubble(targetPlayer.id, quips[Math.floor(Math.random() * quips.length)]);
+          if (Math.random() < 0.55) {
+            const counters: ReactionId[] = ['shoe', 'slap', 'hammer', 'bomb'];
+            triggerReaction(
+              targetPlayer,
+              me,
+              counters[Math.floor(Math.random() * counters.length)]
+            );
+          }
+        } else {
+          const thanks = ['Thanks! 😊', 'Cheers! ☕', 'Respect! 🙌', 'You too! 🌹'];
+          showChatBubble(targetPlayer.id, thanks[Math.floor(Math.random() * thanks.length)]);
+        }
+      }, 1350);
+    }
+  };
 
   // Initialize a new round
   const startNewRound = (roundNum: number, distPos: PlayerPosition) => {
@@ -351,10 +500,15 @@ export const SoloGameController: React.FC<SoloGameControllerProps> = ({
         onPlayCard={(card) => handlePlayCard(0, card)}
         onOpenScoreSheet={() => setShowScoreModal(true)}
         onOpenRules={() => setShowRulesModal(true)}
+        onOpenChat={() => setIsChatOpen(true)}
         onExitGame={onExit}
         soundEnabled={soundEnabled}
         onToggleSound={onToggleSound}
         fastAnimations={fastAnimations}
+        activeReactions={activeReactions}
+        chatBubbles={chatBubbles}
+        impactEffects={impactEffects}
+        onSendReaction={handleSendReaction}
       />
 
       {/* Bidding Interface */}
@@ -429,6 +583,17 @@ export const SoloGameController: React.FC<SoloGameControllerProps> = ({
             )
           );
         }}
+      />
+
+      {/* Ludo-style Chat & Targeted Reactions Drawer */}
+      <ChatDrawer
+        isOpen={isChatOpen}
+        onClose={() => setIsChatOpen(false)}
+        messages={chatMessages}
+        onSendMessage={handleSendMessage}
+        currentUserId={players[0].id}
+        players={players}
+        onSendReaction={handleSendReaction}
       />
     </>
   );

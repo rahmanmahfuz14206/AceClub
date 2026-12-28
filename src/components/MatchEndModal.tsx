@@ -5,6 +5,7 @@ import { recordGameStats } from '../engine/storage';
 import { sound } from '../engine/sound';
 import confetti from 'canvas-confetti';
 import { Trophy, RotateCcw, Home, Sparkles } from 'lucide-react';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface MatchEndModalProps {
   isOpen: boolean;
@@ -101,7 +102,9 @@ export const MatchEndModal: React.FC<MatchEndModalProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <span className="text-2xl">{player.avatar}</span>
+                  <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-800 border border-amber-400/40 flex items-center justify-center text-xl shrink-0">
+                    <PlayerAvatar avatar={player.avatar} name={player.name} />
+                  </div>
                   <div className="text-left">
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-slate-100 text-xs">

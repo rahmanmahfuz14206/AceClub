@@ -50,8 +50,49 @@ interface ServerRoom {
 
 const rooms: Map<string, ServerRoom> = new Map();
 
-const BOT_NAMES = ['Shakib', 'Ayesha', 'Rafiq', 'Tanvir'];
-const BOT_AVATARS = ['👑', '🐯', '🦅', '💎'];
+const BOT_POOL: { name: string; avatar: string }[] = [
+  { name: 'AceKing', avatar: 'avatar:rahat' },
+  { name: 'StarQueen', avatar: 'avatar:ayesha' },
+  { name: 'WildJack', avatar: 'avatar:tanvir' },
+  { name: 'PearlAce', avatar: 'avatar:nusrat' },
+  { name: 'IronClub', avatar: 'avatar:rafiq' },
+  { name: 'GemSpark', avatar: 'avatar:sadia' },
+  { name: 'ShadowAce', avatar: 'avatar:kabir' },
+  { name: 'AmberStar', avatar: 'avatar:farhana' },
+  { name: 'SpadeFox', avatar: 'avatar:rahat' },
+  { name: 'RubyAce', avatar: 'avatar:ayesha' },
+  { name: 'NeonDash', avatar: 'avatar:tanvir' },
+  { name: 'SkySpark', avatar: 'avatar:nusrat' },
+  { name: 'TitanK', avatar: 'avatar:rafiq' },
+  { name: 'NovaMist', avatar: 'avatar:sadia' },
+  { name: 'BlitzK', avatar: 'avatar:kabir' },
+  { name: 'MysticQ', avatar: 'avatar:farhana' },
+];
+
+const ALLOWED_REACTIONS = new Set([
+  'bomb',
+  'shoe',
+  'medal',
+  'congrats',
+  'rose',
+  'tea',
+  'hammer',
+  'slap',
+]);
+
+function pickRandomBot(existingPlayers: { name: string; avatar: string }[]) {
+  const usedAvatars = new Set(existingPlayers.map((p) => p.avatar));
+  const usedNames = new Set(existingPlayers.map((p) => p.name));
+  const freshAvatarAndName = BOT_POOL.filter(
+    (b) => !usedAvatars.has(b.avatar) && !usedNames.has(b.name)
+  );
+  const pool =
+    freshAvatarAndName.length > 0
+      ? freshAvatarAndName
+      : BOT_POOL.filter((b) => !usedNames.has(b.name));
+  const finalPool = pool.length > 0 ? pool : BOT_POOL;
+  return finalPool[Math.floor(Math.random() * finalPool.length)];
+}
 
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -285,7 +326,7 @@ io.on('connection', (socket: Socket) => {
     const player: Player & { socketId: string; hand: Card[] } = {
       id: uid,
       name: playerName || 'Player 1',
-      avatar: avatar || '🐯',
+      avatar: avatar || 'avatar:rahat',
       isAi: false,
       position: 0,
       isHost: true,
@@ -364,7 +405,7 @@ io.on('connection', (socket: Socket) => {
     const newPlayer: Player & { socketId: string; hand: Card[] } = {
       id: uid,
       name: playerName || `Player ${pos + 1}`,
-      avatar: avatar || '🦅',
+      avatar: avatar || 'avatar:ayesha',
       isAi: false,
       position: pos,
       isHost: false,
@@ -400,10 +441,11 @@ io.on('connection', (socket: Socket) => {
 
     while (room.players.length < 4) {
       const pos = room.players.length as PlayerPosition;
+      const botIdentity = pickRandomBot(room.players);
       const aiPlayer: Player & { socketId: string; hand: Card[] } = {
-        id: `bot_${pos}_${Date.now()}`,
-        name: BOT_NAMES[pos % BOT_NAMES.length],
-        avatar: BOT_AVATARS[pos % BOT_AVATARS.length],
+        id: `bot_${pos}_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        name: botIdentity.name,
+        avatar: botIdentity.avatar,
         isAi: true,
         aiDifficulty: 'medium',
         position: pos,
@@ -492,6 +534,26 @@ io.on('connection', (socket: Socket) => {
       text: String(text).slice(0, 100),
       timestamp: Date.now(),
       isQuickMsg: !!isQuickMsg,
+    });
+  });
+
+  socket.on('send_reaction', ({ roomCode, targetPlayerId, reactionId }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room) return;
+    if (typeof reactionId !== 'string' || !ALLOWED_REACTIONS.has(reactionId)) return;
+
+    const sender = room.players.find((p) => p.socketId === socket.id);
+    const target = room.players.find((p) => p.id === targetPlayerId);
+    if (!sender || !target) return;
+
+    io.to(room.code).emit('reaction_received', {
+      id: 'rx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      senderId: sender.id,
+      senderName: sender.name,
+      targetId: target.id,
+      reactionId,
+      timestamp: Date.now(),
     });
   });
 

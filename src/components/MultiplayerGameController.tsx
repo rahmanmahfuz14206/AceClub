@@ -10,6 +10,8 @@ import { RoundEndModal } from './RoundEndModal';
 import { MatchEndModal } from './MatchEndModal';
 import { RulesModal } from './RulesModal';
 import { ChatDrawer } from './ChatDrawer';
+import { PlayerAvatar } from './PlayerAvatar';
+import { ActiveReactionEvent, ReactionId } from '../engine/reactions';
 import { useVoiceChat } from '../hooks/useVoiceChat';
 import {
   Copy,
@@ -61,13 +63,44 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
 
   // Room state from server
   const [roomData, setRoomData] = useState<any>(null);
+  const roomDataRef = useRef<any>(null);
   const [userHand, setUserHand] = useState<Card[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [activeReactions, setActiveReactions] = useState<ActiveReactionEvent[]>([]);
+  const [chatBubbles, setChatBubbles] = useState<Record<string, string>>({});
+  const [impactEffects, setImpactEffects] = useState<Record<string, ReactionId>>({});
+  const bubbleTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const impactTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   // Modals
   const [showScoreModal, setShowScoreModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
+
+  useEffect(() => {
+    roomDataRef.current = roomData;
+  }, [roomData]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(bubbleTimersRef.current).forEach(clearTimeout);
+      Object.values(impactTimersRef.current).forEach(clearTimeout);
+    };
+  }, []);
+
+  const showChatBubble = (playerId: string, text: string) => {
+    setChatBubbles((prev) => ({ ...prev, [playerId]: text }));
+    if (bubbleTimersRef.current[playerId]) {
+      clearTimeout(bubbleTimersRef.current[playerId]);
+    }
+    bubbleTimersRef.current[playerId] = setTimeout(() => {
+      setChatBubbles((prev) => {
+        const next = { ...prev };
+        delete next[playerId];
+        return next;
+      });
+    }, 3500);
+  };
 
   useEffect(() => {
     const serverUrl = (import.meta as any).env?.VITE_SERVER_URL || window.location.origin;
@@ -128,7 +161,74 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
     socket.on('chat_received', (msg: ChatMessage) => {
       sound.playBidPing();
       setChatMessages((prev) => [...prev.slice(-30), msg]);
+      if (msg?.senderId && msg?.text) {
+        showChatBubble(msg.senderId, msg.text);
+      }
     });
+
+    socket.on(
+      'reaction_received',
+      (payload: {
+        id: string;
+        senderId: string;
+        senderName: string;
+        targetId: string;
+        reactionId: ReactionId;
+        timestamp: number;
+      }) => {
+        const data = roomDataRef.current;
+        if (!data?.players) return;
+        const me = data.players.find(
+          (p: any) => p.id === userProfile.id || p.id === socket.id
+        );
+        const myPos = (me?.position ?? 0) as PlayerPosition;
+        const sender = data.players.find((p: any) => p.id === payload.senderId);
+        const target = data.players.find((p: any) => p.id === payload.targetId);
+        if (!sender || !target) return;
+
+        const fromPosition = ((sender.position - myPos + 4) % 4) as PlayerPosition;
+        const toPosition = ((target.position - myPos + 4) % 4) as PlayerPosition;
+
+        sound.playReactionSound(payload.reactionId);
+        const event: ActiveReactionEvent = {
+          id: payload.id,
+          senderId: payload.senderId,
+          senderName: payload.senderName,
+          targetId: payload.targetId,
+          fromPosition,
+          toPosition,
+          reactionId: payload.reactionId,
+          timestamp: payload.timestamp,
+        };
+        setActiveReactions((prev) => [...prev.slice(-6), event]);
+        setTimeout(() => {
+          setActiveReactions((prev) => prev.filter((r) => r.id !== payload.id));
+        }, 1900);
+
+        const impactDelay =
+          payload.reactionId === 'slap'
+            ? 420
+            : payload.reactionId === 'congrats'
+            ? 500
+            : payload.reactionId === 'hammer'
+            ? 650
+            : 580;
+
+        setTimeout(() => {
+          setImpactEffects((prev) => ({ ...prev, [payload.targetId]: payload.reactionId }));
+          if (impactTimersRef.current[payload.targetId]) {
+            clearTimeout(impactTimersRef.current[payload.targetId]);
+          }
+          impactTimersRef.current[payload.targetId] = setTimeout(() => {
+            setImpactEffects((prev) => {
+              const next = { ...prev };
+              delete next[payload.targetId];
+              return next;
+            });
+          }, 650);
+        }, impactDelay);
+      }
+    );
 
     socket.on('error_message', (msg: string) => {
       setErrorMessage(msg);
@@ -179,6 +279,14 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
 
   const handleSendMessage = (text: string, isQuickMsg?: boolean) => {
     socketRef.current?.emit('send_chat', { roomCode: activeCodeRef.current, text, isQuickMsg });
+  };
+
+  const handleSendReaction = (targetPlayer: any, reactionId: ReactionId) => {
+    socketRef.current?.emit('send_reaction', {
+      roomCode: activeCodeRef.current,
+      targetPlayerId: targetPlayer.id,
+      reactionId,
+    });
   };
 
   // If roomData not yet received or still connecting
@@ -311,8 +419,10 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
-                    <div className={`relative text-2xl rounded-full ${isSpeaking ? 'ring-2 ring-emerald-400' : ''}`}>
-                      {player.avatar}
+                    <div className={`relative rounded-full ${isSpeaking ? 'ring-2 ring-emerald-400' : ''}`}>
+                      <div className="w-9 h-9 rounded-full overflow-hidden bg-slate-800 border border-amber-400/30 flex items-center justify-center text-xl">
+                        <PlayerAvatar avatar={player.avatar} name={player.name} />
+                      </div>
                       {vp && (
                         <span
                           className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border border-slate-950 flex items-center justify-center ${
@@ -484,6 +594,7 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
           messages={chatMessages}
           onSendMessage={handleSendMessage}
           currentUserId={me?.id || userProfile.id}
+          players={roomData.players}
         />
       </div>
     );
@@ -561,6 +672,10 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
           onToggleMute: voice.toggleMute,
           onToggleDeafen: voice.toggleDeafen,
         }}
+        activeReactions={activeReactions}
+        chatBubbles={chatBubbles}
+        impactEffects={impactEffects}
+        onSendReaction={handleSendReaction}
       />
 
       {/* Bidding Modal */}
@@ -620,6 +735,8 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
         messages={chatMessages}
         onSendMessage={handleSendMessage}
         currentUserId={myPlayer?.id || userProfile.id}
+        players={screenPlayers}
+        onSendReaction={handleSendReaction}
       />
     </>
   );

@@ -2,6 +2,7 @@ import React from 'react';
 import { Player, RoundScore } from '../types/game';
 import { computeRankings, formatScore } from '../engine/scoring';
 import { Trophy, X } from 'lucide-react';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface ScoreModalProps {
   isOpen: boolean;
@@ -68,7 +69,9 @@ export const ScoreModal: React.FC<ScoreModalProps> = ({
               const totalScore = cumulativeScores[p.id] || 0;
               return (
                 <div key={p.id} className="flex flex-col items-center text-center">
-                  <span className="text-lg">{p.avatar}</span>
+                  <div className="w-8 h-8 rounded-full overflow-hidden bg-slate-800 border border-amber-400/30 flex items-center justify-center text-lg mb-0.5">
+                    <PlayerAvatar avatar={p.avatar} name={p.name} />
+                  </div>
                   <span className="text-xs font-semibold text-slate-200 truncate w-full">
                     {p.name}
                   </span>

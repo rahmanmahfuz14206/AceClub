@@ -1,7 +1,10 @@
+import { AVATAR_OPTIONS, isPortraitAvatarId, pickRandomIdentity } from './avatars';
+
 export interface PlayerProfile {
   id: string;
   name: string;
   avatar: string;
+  hasSetName?: boolean;
   gamesPlayed: number;
   gamesWon: number;
   totalTricksWon: number;
@@ -9,16 +12,7 @@ export interface PlayerProfile {
   highestRoundScore: number;
 }
 
-const DEFAULT_AVATARS = [
-  '👑', // Crown / Kingpin
-  '🐯', // Royal Bengal Tiger
-  '🦅', // Eagle
-  '♠️', // Master of Spades
-  '💎', // Diamond High Roller
-  '🦁', // Lion
-  '⚡', // Thunderbolt
-  '🎩', // Classic Gentleman
-];
+const DEFAULT_AVATARS = AVATAR_OPTIONS.map((a) => a.id);
 
 export { DEFAULT_AVATARS };
 
@@ -28,17 +22,37 @@ export function getPlayerProfile(): PlayerProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw);
+      const parsed: PlayerProfile = JSON.parse(raw);
+      let changed = false;
+      if (!isPortraitAvatarId(parsed.avatar)) {
+        const picked = pickRandomIdentity();
+        parsed.avatar = picked.avatar;
+        if (!parsed.name || parsed.name === 'Champion') {
+          parsed.name = picked.name;
+          parsed.hasSetName = false;
+        }
+        changed = true;
+      }
+      if (parsed.hasSetName === undefined) {
+        parsed.hasSetName = true;
+        changed = true;
+      }
+      if (changed) {
+        savePlayerProfile(parsed);
+      }
+      return parsed;
     }
   } catch {
     // Ignore fallback
   }
 
-  // Generate default player
+  // First-time visitor: assign a random portrait & default nickname, prompt for name on entry
+  const identity = pickRandomIdentity();
   const defaultProfile: PlayerProfile = {
     id: 'user_' + Math.random().toString(36).substring(2, 9),
-    name: 'Champion',
-    avatar: '🐯',
+    name: identity.name,
+    avatar: identity.avatar,
+    hasSetName: false,
     gamesPlayed: 0,
     gamesWon: 0,
     totalTricksWon: 0,
@@ -64,7 +78,7 @@ export function recordGameStats(won: boolean, tricksWon: number, finalScore: num
   if (won) profile.gamesWon += 1;
   profile.totalTricksWon += tricksWon;
   profile.totalScoreAccumulated += Math.round(finalScore * 10) / 10;
-  
+
   if (roundScores.length > 0) {
     const maxRound = Math.max(...roundScores);
     if (maxRound > profile.highestRoundScore) {

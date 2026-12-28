@@ -1,6 +1,7 @@
 import React from 'react';
 import { getPlayerProfile } from '../engine/storage';
 import { BarChart3, Trophy, Flame, Target, X } from 'lucide-react';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface StatsModalProps {
   isOpen: boolean;
@@ -37,8 +38,8 @@ export const StatsModal: React.FC<StatsModalProps> = ({ isOpen, onClose }) => {
         <div className="p-4 space-y-3">
           {/* Hero Profile */}
           <div className="flex items-center gap-3 p-3 rounded-xl bg-black/40 border border-white/10">
-            <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-3xl shadow-md border-2 border-amber-300">
-              {profile.avatar}
+            <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 flex items-center justify-center text-3xl shadow-md border-2 border-amber-300 overflow-hidden shrink-0">
+              <PlayerAvatar avatar={profile.avatar} name={profile.name} />
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-100">{profile.name}</h3>
