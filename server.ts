@@ -45,6 +45,7 @@ interface ServerRoom {
   cumulativeScores: Record<string, number>;
   distributor: PlayerPosition;
   roundStarter: PlayerPosition;
+  voiceParticipants: Record<string, { playerId: string; socketId: string; isMuted: boolean }>;
 }
 
 const rooms: Map<string, ServerRoom> = new Map();
@@ -96,6 +97,11 @@ function broadcastRoomState(room: ServerRoom) {
       io.to(p.socketId).emit('room_updated', sanitizeRoomForClient(room, p.socketId));
     }
   });
+}
+
+function broadcastVoiceState(room: ServerRoom) {
+  const participants = Object.values(room.voiceParticipants);
+  io.to(room.code).emit('voice:state', { participants });
 }
 
 function startRoundInRoom(room: ServerRoom) {
@@ -304,6 +310,7 @@ io.on('connection', (socket: Socket) => {
       cumulativeScores: { [player.id]: 0 },
       distributor: 0,
       roundStarter: getNextAntiClockwisePlayer(0),
+      voiceParticipants: {},
     };
 
     rooms.set(code, room);
@@ -333,9 +340,13 @@ io.on('connection', (socket: Socket) => {
       if (existingPlayer.isHost) {
         room.hostSocketId = socket.id;
       }
+      if (room.voiceParticipants[existingPlayer.id]) {
+        room.voiceParticipants[existingPlayer.id].socketId = socket.id;
+      }
       socket.join(upperCode);
       socket.emit('room_joined', { roomCode: upperCode });
       broadcastRoomState(room);
+      broadcastVoiceState(room);
       return;
     }
 
@@ -368,6 +379,7 @@ io.on('connection', (socket: Socket) => {
 
     socket.emit('room_joined', { roomCode: upperCode });
     broadcastRoomState(room);
+    broadcastVoiceState(room);
   });
 
   socket.on('toggle_ready', ({ roomCode }) => {
@@ -483,10 +495,105 @@ io.on('connection', (socket: Socket) => {
     });
   });
 
+  // Voice Chat WebRTC Signaling & Presence (Room-isolated)
+  socket.on('voice:join', ({ roomCode, isMuted }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room) return;
+    const player = room.players.find((p) => p.socketId === socket.id);
+    if (!player) return;
+
+    const existingPeers = Object.values(room.voiceParticipants).filter(
+      (vp) => vp.socketId !== socket.id
+    );
+
+    room.voiceParticipants[player.id] = {
+      playerId: player.id,
+      socketId: socket.id,
+      isMuted: !!isMuted,
+    };
+
+    broadcastVoiceState(room);
+
+    existingPeers.forEach((peer) => {
+      io.to(peer.socketId).emit('voice:peer-joined', {
+        playerId: player.id,
+        socketId: socket.id,
+      });
+    });
+  });
+
+  socket.on('voice:leave', ({ roomCode }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room) return;
+    const player = room.players.find((p) => p.socketId === socket.id);
+    if (!player) return;
+
+    if (room.voiceParticipants[player.id]) {
+      delete room.voiceParticipants[player.id];
+      io.to(room.code).emit('voice:peer-left', {
+        playerId: player.id,
+        socketId: socket.id,
+      });
+      broadcastVoiceState(room);
+    }
+  });
+
+  socket.on('voice:mute', ({ roomCode, isMuted }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room) return;
+    const player = room.players.find((p) => p.socketId === socket.id);
+    if (!player || !room.voiceParticipants[player.id]) return;
+
+    room.voiceParticipants[player.id].isMuted = !!isMuted;
+    broadcastVoiceState(room);
+  });
+
+  socket.on('voice:speaking', ({ roomCode, isSpeaking }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room) return;
+    const player = room.players.find((p) => p.socketId === socket.id);
+    if (!player || !room.voiceParticipants[player.id]) return;
+
+    socket.to(room.code).emit('voice:speaking', {
+      playerId: player.id,
+      isSpeaking: !!isSpeaking,
+    });
+  });
+
+  socket.on('voice:signal', ({ roomCode, targetSocketId, signal }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room || !targetSocketId || !signal) return;
+
+    const sender = room.players.find((p) => p.socketId === socket.id);
+    const target = room.players.find((p) => p.socketId === targetSocketId);
+    if (!sender || !target) return;
+
+    io.to(targetSocketId).emit('voice:signal', {
+      fromSocketId: socket.id,
+      fromPlayerId: sender.id,
+      signal,
+    });
+  });
+
   socket.on('disconnect', () => {
     rooms.forEach((room, code) => {
       const idx = room.players.findIndex((p) => p.socketId === socket.id);
       if (idx !== -1) {
+        const departingPlayer = room.players[idx];
+        if (room.voiceParticipants[departingPlayer.id]) {
+          delete room.voiceParticipants[departingPlayer.id];
+          io.to(room.code).emit('voice:peer-left', {
+            playerId: departingPlayer.id,
+            socketId: socket.id,
+          });
+          broadcastVoiceState(room);
+        }
+
         if (room.status === 'waiting') {
           // If in lobby, remove player
           room.players.splice(idx, 1);

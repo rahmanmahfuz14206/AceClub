@@ -10,7 +10,20 @@ import { RoundEndModal } from './RoundEndModal';
 import { MatchEndModal } from './MatchEndModal';
 import { RulesModal } from './RulesModal';
 import { ChatDrawer } from './ChatDrawer';
-import { Copy, Check, Play, Bot, ArrowLeft, MessageSquare } from 'lucide-react';
+import { useVoiceChat } from '../hooks/useVoiceChat';
+import {
+  Copy,
+  Check,
+  Play,
+  Bot,
+  ArrowLeft,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Headphones,
+  HeadphoneOff,
+  PhoneOff,
+} from 'lucide-react';
 
 interface MultiplayerGameControllerProps {
   roomCode: string;
@@ -19,6 +32,7 @@ interface MultiplayerGameControllerProps {
   onExit: () => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  fastAnimations?: boolean;
 }
 
 export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps> = ({
@@ -28,14 +42,22 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
   onExit,
   soundEnabled,
   onToggleSound,
+  fastAnimations = false,
 }) => {
   const userProfile = getPlayerProfile();
   const socketRef = useRef<Socket | null>(null);
   const activeCodeRef = useRef<string>(initialRoomCode.trim().toUpperCase());
 
+  const [socketInstance, setSocketInstance] = useState<Socket | null>(null);
   const [activeRoomCode, setActiveRoomCode] = useState<string>(initialRoomCode.trim().toUpperCase());
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const voice = useVoiceChat({
+    socket: socketInstance,
+    roomCode: activeRoomCode,
+    localPlayerId: userProfile.id,
+  });
 
   // Room state from server
   const [roomData, setRoomData] = useState<any>(null);
@@ -55,6 +77,7 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
       reconnectionAttempts: 10,
     });
     socketRef.current = socket;
+    setSocketInstance(socket);
 
     socket.on('connect', () => {
       // If host is creating a new room and doesn't have a code yet
@@ -114,6 +137,7 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
     });
 
     return () => {
+      setSocketInstance(null);
       socket.disconnect();
     };
   }, []);
@@ -272,18 +296,41 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
               }
 
               const isMe = player.id === userProfile.id || player.id === socketRef.current?.id;
+              const vp = voice.participants[player.id];
+              const isSpeaking = !!voice.speakingPlayerIds[player.id] && !vp?.isMuted;
 
               return (
                 <div
                   key={player.id}
                   className={`flex items-center justify-between p-3 rounded-xl border text-xs transition ${
-                    isMe
+                    isSpeaking
+                      ? 'bg-emerald-500/15 border-emerald-400/70 shadow-[0_0_14px_rgba(52,211,153,0.35)]'
+                      : isMe
                       ? 'bg-amber-500/10 border-amber-400/50'
                       : 'bg-black/40 border-white/10'
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
-                    <span className="text-2xl">{player.avatar}</span>
+                    <div className={`relative text-2xl rounded-full ${isSpeaking ? 'ring-2 ring-emerald-400' : ''}`}>
+                      {player.avatar}
+                      {vp && (
+                        <span
+                          className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border border-slate-950 flex items-center justify-center ${
+                            isSpeaking
+                              ? 'bg-emerald-400 text-slate-950'
+                              : vp.isMuted
+                              ? 'bg-rose-500 text-white'
+                              : 'bg-emerald-600 text-white'
+                          }`}
+                        >
+                          {vp.isMuted ? (
+                            <MicOff className="w-2 h-2" />
+                          ) : (
+                            <Mic className="w-2 h-2" />
+                          )}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-left">
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-slate-100">{player.name}</span>
@@ -299,7 +346,7 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
                         )}
                       </div>
                       <span className="text-[10px] text-slate-400">
-                        {player.isAi ? 'Computer Bot' : 'Human Player'}
+                        {player.isAi ? 'Computer Bot' : isSpeaking ? 'Speaking...' : 'Human Player'}
                       </span>
                     </div>
                   </div>
@@ -319,6 +366,69 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
               );
             })}
           </div>
+
+          {/* Voice Chat Bar in Lobby */}
+          <div className="p-2.5 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-slate-200 font-semibold">
+              <Mic className={`w-4 h-4 ${voice.isInVoice ? 'text-emerald-400' : 'text-slate-400'}`} />
+              <span>
+                Voice Chat{' '}
+                {Object.keys(voice.participants).length > 0 && (
+                  <span className="text-emerald-400 font-mono text-[10px]">
+                    ({Object.keys(voice.participants).length} live)
+                  </span>
+                )}
+              </span>
+            </div>
+
+            {!voice.isInVoice ? (
+              <button
+                onClick={voice.joinVoice}
+                disabled={voice.isConnecting}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-[11px] font-bold transition active:scale-95 disabled:opacity-60"
+              >
+                {voice.isConnecting ? 'Joining...' : 'Join Voice'}
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={voice.toggleMute}
+                  className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition active:scale-95 ${
+                    voice.isMuted
+                      ? 'bg-rose-500/20 border-rose-400/40 text-rose-300'
+                      : 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                  }`}
+                >
+                  {voice.isMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                  {voice.isMuted ? 'Muted' : 'Mute'}
+                </button>
+                <button
+                  onClick={voice.toggleDeafen}
+                  className={`p-1.5 rounded-lg border transition active:scale-95 ${
+                    voice.isDeafened
+                      ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                      : 'bg-white/5 border-white/10 text-slate-300'
+                  }`}
+                  title={voice.isDeafened ? 'Unmute Audio' : 'Deafen'}
+                >
+                  {voice.isDeafened ? <HeadphoneOff className="w-3.5 h-3.5" /> : <Headphones className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  onClick={() => voice.leaveVoice(true)}
+                  className="p-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-300 active:scale-95"
+                  title="Leave Voice"
+                >
+                  <PhoneOff className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {voice.voiceError && (
+            <div className="p-2 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[11px] text-center">
+              {voice.voiceError}
+            </div>
+          )}
 
           {/* Host Options: Fill remaining with Bots */}
           {amHost && roomData.players.length < 4 && (
@@ -436,7 +546,21 @@ export const MultiplayerGameController: React.FC<MultiplayerGameControllerProps>
         onExitGame={onExit}
         soundEnabled={soundEnabled}
         onToggleSound={onToggleSound}
+        fastAnimations={fastAnimations}
         roomCode={activeRoomCode}
+        voiceChat={{
+          isInVoice: voice.isInVoice,
+          isConnecting: voice.isConnecting,
+          isMuted: voice.isMuted,
+          isDeafened: voice.isDeafened,
+          voiceError: voice.voiceError,
+          participants: voice.participants,
+          speakingPlayerIds: voice.speakingPlayerIds,
+          onJoinVoice: voice.joinVoice,
+          onLeaveVoice: () => voice.leaveVoice(true),
+          onToggleMute: voice.toggleMute,
+          onToggleDeafen: voice.toggleDeafen,
+        }}
       />
 
       {/* Bidding Modal */}

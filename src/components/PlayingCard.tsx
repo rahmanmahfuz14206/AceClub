@@ -1,5 +1,5 @@
 import React from 'react';
-import { Card, Suit } from '../types/game';
+import { Card } from '../types/game';
 import { RANK_NAMES, SUIT_SYMBOLS } from '../engine/deck';
 
 interface PlayingCardProps {
@@ -8,6 +8,7 @@ interface PlayingCardProps {
   isPlayable?: boolean;
   isSelected?: boolean;
   isWinning?: boolean;
+  managedTransform?: boolean;
   onClick?: () => void;
   size?: 'sm' | 'md' | 'lg' | 'mini';
   className?: string;
@@ -20,6 +21,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   isPlayable = true,
   isSelected = false,
   isWinning = false,
+  managedTransform = false,
   onClick,
   size = 'md',
   className = '',
@@ -37,7 +39,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
       <div
         onClick={onClick}
         style={style}
-        className={`relative select-none cursor-pointer transition-transform duration-200 shadow-md ${sizeClasses} ${className}`}
+        className={`relative select-none cursor-pointer shadow-md ${sizeClasses} ${className}`}
       >
         <div className="w-full h-full rounded-[inherit] bg-gradient-to-br from-blue-900 via-indigo-950 to-blue-950 border border-amber-400/50 p-0.5 flex items-center justify-center overflow-hidden shadow-inner">
           <div className="w-full h-full rounded-[inherit] border border-amber-300/30 flex items-center justify-center bg-[radial-gradient(#d97706_1px,transparent_1px)] [background-size:5px_5px]">
@@ -52,21 +54,30 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
   const suitSymbol = SUIT_SYMBOLS[card.suit];
   const rankLabel = RANK_NAMES[card.rank];
 
+  const transformClasses = managedTransform
+    ? ''
+    : `${isSelected ? '-translate-y-5 scale-105 z-30' : ''} ${
+        isPlayable ? 'hover:-translate-y-2 active:scale-95' : ''
+      }`;
+
   return (
     <div
       onClick={isPlayable ? onClick : undefined}
       style={style}
-      className={`relative select-none transition-all duration-150 ${sizeClasses} ${
-        isSelected ? '-translate-y-5 shadow-2xl ring-2 ring-amber-400 scale-105 z-30' : ''
+      className={`relative select-none transition-shadow transition-opacity duration-200 will-change-transform ${sizeClasses} ${transformClasses} ${
+        isSelected ? 'shadow-[0_14px_28px_rgba(0,0,0,0.65),0_0_16px_rgba(251,191,36,0.55)] ring-2 ring-amber-400' : ''
       } ${
         isPlayable
-          ? 'cursor-pointer hover:-translate-y-2 hover:shadow-lg active:scale-95'
-          : 'opacity-40 grayscale-[40%] cursor-not-allowed'
+          ? 'cursor-pointer hover:shadow-xl'
+          : 'opacity-45 grayscale-[38%] cursor-not-allowed'
       } ${
-        isWinning ? 'ring-2 ring-emerald-400 shadow-[0_0_15px_rgba(52,211,153,0.7)]' : ''
+        isWinning ? 'ring-2 ring-emerald-400 animate-winning-glow' : ''
       } ${className}`}
     >
-      <div className="w-full h-full rounded-[inherit] bg-white border border-slate-300 shadow-md relative overflow-hidden flex flex-col justify-between">
+      <div className="w-full h-full rounded-[inherit] bg-gradient-to-b from-white via-[#fcfcfd] to-[#f1f5f9] border border-slate-300/90 shadow-md relative overflow-hidden flex flex-col justify-between">
+        {/* Subtle glossy sheen on top edge */}
+        <div className="absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-white/80 to-transparent pointer-events-none" />
+
         {/* Pinned Top-Left Corner Index (Strictly pinned left so overlapping cards never cover it!) */}
         <div className="absolute top-1 left-1 w-5 text-center flex flex-col items-center justify-start leading-none select-none z-10 pointer-events-none">
           <span
@@ -88,7 +99,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
         {/* Center Artwork / Large Suit Pip */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <span
-            className={`text-2xl sm:text-3xl transition-transform ${
+            className={`text-2xl sm:text-3xl ${
               isRed ? 'text-red-600/90' : 'text-slate-950/90'
             }`}
           >

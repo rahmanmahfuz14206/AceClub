@@ -354,6 +354,7 @@ export const SoloGameController: React.FC<SoloGameControllerProps> = ({
         onExitGame={onExit}
         soundEnabled={soundEnabled}
         onToggleSound={onToggleSound}
+        fastAnimations={fastAnimations}
       />
 
       {/* Bidding Interface */}

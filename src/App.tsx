@@ -111,6 +111,7 @@ export default function App() {
           }}
           soundEnabled={soundEnabled}
           onToggleSound={handleToggleSound}
+          fastAnimations={fastAnimations}
         />
       )}
 

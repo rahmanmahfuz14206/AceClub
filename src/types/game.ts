@@ -20,6 +20,7 @@ export interface Player {
   isHost?: boolean;
   isReady?: boolean;
   connected?: boolean;
+  cardCount?: number;
 }
 
 export interface PlayedCard {
