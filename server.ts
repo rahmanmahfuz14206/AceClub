@@ -28,6 +28,80 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', time: new Date().toISOString() });
 });
 
+// ICE / TURN server configuration endpoint for cross-network WebRTC voice chat
+const DEFAULT_STUN_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+let cachedIceServers: { expiresAt: number; iceServers: any[] } | null = null;
+
+app.get('/api/ice-servers', async (req, res) => {
+  try {
+    const now = Date.now();
+    if (cachedIceServers && cachedIceServers.expiresAt > now) {
+      return res.json({
+        iceServers: cachedIceServers.iceServers,
+        hasTurn: cachedIceServers.iceServers.some((s: any) =>
+          String(s?.urls || '').toLowerCase().includes('turn:') ||
+          String(s?.urls || '').toLowerCase().includes('turns:')
+        ),
+      });
+    }
+
+    const iceServers: any[] = [...DEFAULT_STUN_SERVERS];
+
+    // Option 1: Direct TURN credentials via environment variables (Twilio, Cloudflare, Xirsys, coturn, etc.)
+    const turnUrlsRaw = process.env.TURN_URLS || process.env.TURN_URL || '';
+    const turnUsername = process.env.TURN_USERNAME || '';
+    const turnCredential = process.env.TURN_CREDENTIAL || '';
+    if (turnUrlsRaw && turnUsername && turnCredential) {
+      const urls = turnUrlsRaw
+        .split(',')
+        .map((u) => u.trim())
+        .filter(Boolean);
+      if (urls.length > 0) {
+        iceServers.push({
+          urls,
+          username: turnUsername,
+          credential: turnCredential,
+        });
+      }
+    }
+
+    // Option 2: Metered.ca dynamic TURN API credentials
+    const meteredDomain = (process.env.METERED_DOMAIN || '').trim();
+    const meteredApiKey = (process.env.METERED_API_KEY || '').trim();
+    if (meteredDomain && meteredApiKey) {
+      const resp = await fetch(
+        `https://${meteredDomain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredApiKey)}`
+      );
+      if (resp.ok) {
+        const dynamicServers = await resp.json();
+        if (Array.isArray(dynamicServers)) {
+          iceServers.push(...dynamicServers);
+        }
+      }
+    }
+
+    cachedIceServers = {
+      expiresAt: now + 5 * 60 * 1000,
+      iceServers,
+    };
+
+    const hasTurn = iceServers.some((s: any) => {
+      const u = Array.isArray(s?.urls) ? s.urls.join(',') : String(s?.urls || '');
+      return u.toLowerCase().includes('turn:') || u.toLowerCase().includes('turns:');
+    });
+
+    res.json({ iceServers, hasTurn });
+  } catch {
+    res.json({ iceServers: DEFAULT_STUN_SERVERS, hasTurn: false });
+  }
+});
+
 // Multiplayer Room State Interface
 interface ServerRoom {
   code: string;
@@ -639,6 +713,61 @@ io.on('connection', (socket: Socket) => {
       fromSocketId: socket.id,
       fromPlayerId: sender.id,
       signal,
+    });
+  });
+
+  // Notify peer when switching to/from server audio relay fallback (prevents echo / double audio)
+  socket.on('voice:relay-mode', ({ roomCode, targetSocketId, enabled }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room || !targetSocketId) return;
+
+    const sender = room.players.find((p) => p.socketId === socket.id);
+    const target = room.players.find((p) => p.socketId === targetSocketId);
+    if (!sender || !target) return;
+
+    io.to(targetSocketId).emit('voice:relay-mode', {
+      fromSocketId: socket.id,
+      fromPlayerId: sender.id,
+      enabled: !!enabled,
+    });
+  });
+
+  // Lightweight room-isolated speech audio relay fallback (works across 4G/5G & any firewall via HTTPS/WSS)
+  socket.on('voice:audio-chunk', ({ roomCode, targetSocketIds, data }) => {
+    const upperCode = (roomCode || '').toUpperCase().trim();
+    const room = rooms.get(upperCode);
+    if (!room || !data) return;
+
+    const sender = room.players.find((p) => p.socketId === socket.id);
+    if (!sender) return;
+    const senderVoice = room.voiceParticipants[sender.id];
+    if (!senderVoice || senderVoice.isMuted) return;
+
+    const byteLength =
+      typeof data.byteLength === 'number'
+        ? data.byteLength
+        : typeof data.length === 'number'
+        ? data.length
+        : 0;
+    if (byteLength <= 0 || byteLength > 8192) return;
+
+    const allowedTargets = new Set(
+      Object.values(room.voiceParticipants)
+        .filter((vp) => vp.socketId !== socket.id)
+        .map((vp) => vp.socketId)
+    );
+
+    const recipients = Array.isArray(targetSocketIds)
+      ? targetSocketIds.filter((sid: unknown) => typeof sid === 'string' && allowedTargets.has(sid))
+      : Array.from(allowedTargets);
+
+    recipients.forEach((targetSid: string) => {
+      io.to(targetSid).emit('voice:audio-chunk', {
+        fromSocketId: socket.id,
+        fromPlayerId: sender.id,
+        data,
+      });
     });
   });
 
